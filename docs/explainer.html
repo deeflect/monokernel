@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MonoKernel-M4: Why one 0.84 MB Metal kernel beats a 54 MB Transformer by 73.8x</title>
+  <style>
+    :root {
+      --bg: #f5f3ee;
+      --surface: #fcfbf8;
+      --well: #ece8df;
+      --line: #d6d1c4;
+      --line-strong: #b8b1a1;
+      --ink: #171614;
+      --muted: #59554d;
+      --accent: #c2441e;
+      --accent-soft: #f7e6df;
+      --cache: #16695d;
+      --cache-soft: #e0efec;
+      --dram: #6e695f;
+      --amber: #9c6514;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+      --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 40px 24px 72px;
+    }
+
+    header {
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 28px;
+      margin-bottom: 32px;
+    }
+
+    .meta-line {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--muted);
+      margin: 0 0 10px;
+    }
+
+    h1 {
+      font-size: clamp(26px, 3.6vw, 38px);
+      font-weight: 600;
+      line-height: 1.16;
+      letter-spacing: -0.02em;
+      margin: 0 0 12px;
+      max-width: 820px;
+    }
+
+    .lede {
+      margin: 0;
+      max-width: 760px;
+      color: var(--muted);
+      font-size: 17px;
+    }
+
+    h2 {
+      font-size: 21px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      margin: 0 0 8px;
+    }
+
+    h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+
+    p {
+      margin: 0 0 12px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      background-color: var(--well);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 22px;
+    }
+
+    .stat-card {
+      background-color: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .stat-val {
+      font-family: var(--mono);
+      font-size: 24px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .stat-val.accent {
+      color: var(--accent);
+    }
+
+    .stat-val.cache {
+      color: var(--cache);
+    }
+
+    .stat-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    section {
+      margin-bottom: 40px;
+    }
+
+    .panel {
+      background-color: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 20px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    button {
+      font-family: var(--sans);
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      background-color: var(--well);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
+    }
+
+    button:hover {
+      background-color: #e2ddd1;
+      border-color: var(--line-strong);
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button:active {
+      transform: translateY(1px);
+    }
+
+    button[aria-pressed="true"],
+    button.primary {
+      background-color: var(--ink);
+      border-color: var(--ink);
+      color: var(--surface);
+    }
+
+    button.primary {
+      background-color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    button.primary:hover {
+      background-color: #a73816;
+      border-color: #a73816;
+    }
+
+    .chart-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .svg-wrap {
+      background-color: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
+      position: relative;
+    }
+
+    svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .exp-node {
+      cursor: pointer;
+      transition: opacity 150ms var(--ease-out), stroke-width 150ms var(--ease-out);
+    }
+
+    .exp-node:hover,
+    .exp-node:focus-visible {
+      outline: none;
+      stroke: var(--ink);
+      stroke-width: 2.5px;
+    }
+
+    .inspector {
+      background-color: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .inspector-id {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .inspector-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 4px 0 10px;
+    }
+
+    .kv-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 12px;
+    }
+
+    .kv-table td {
+      padding: 4px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .kv-table td:last-child {
+      text-align: right;
+      font-family: var(--mono);
+      font-weight: 500;
+    }
+
+    .sample-box {
+      background-color: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--muted);
+      max-height: 128px;
+      overflow-y: auto;
+    }
+
+    .sample-box strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+
+    .race-strip {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+    }
+
+    .race-lanes {
+      display: grid;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .race-row {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr) 150px;
+      gap: 12px;
+      align-items: center;
+      font-size: 13px;
+    }
+
+    .track {
+      height: 14px;
+      background-color: var(--well);
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+    }
+
+    .fill {
+      height: 100%;
+      width: 100%;
+      transform-origin: left center;
+      transform: scaleX(1);
+    }
+
+    .mono-num {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      font-size: 12.5px;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .bar-list {
+      display: grid;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .bar-item {
+      display: grid;
+      gap: 4px;
+    }
+
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13.5px;
+    }
+
+    .split-bar {
+      display: flex;
+      height: 24px;
+      border-radius: 5px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 22px;
+    }
+
+    .split-seg {
+      padding: 0 8px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .audio-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .audio-card {
+      background-color: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 158px;
+    }
+
+    .audio-meta {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    audio {
+      width: 100%;
+      height: 34px;
+    }
+
+    .audio-links {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      transition: color 140ms var(--ease-out);
+    }
+
+    a:hover {
+      color: var(--ink);
+    }
+
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .audio-fallback {
+      display: none;
+      font-size: 12px;
+      color: var(--muted);
+      background-color: var(--well);
+      padding: 6px 8px;
+      border-radius: 4px;
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding-top: 18px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    @media (max-width: 860px) {
+      .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .chart-layout,
+      .two-col {
+        grid-template-columns: 1fr;
+      }
+      .audio-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .race-row {
+        grid-template-columns: 1fr;
+        gap: 4px;
+      }
+      .mono-num {
+        text-align: left;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .audio-grid,
+      .stats-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <p class="meta-line">Measured on Apple M4 (16 GB) · MLX 0.32.5 · Held-out 263 KB TinyStoriesV2-GPT4 · Greedy T=0</p>
+      <h1>Why one 0.84 MB Metal kernel beats a 54 MB Transformer by 73.8x</h1>
+      <p class="lede">
+        1.58-bit ternary FlashFFN tiles, a 128-byte coalesced 4-bit LM head, and one persistent cooperative Metal megakernel keep decoding inside Apple M4's L2 cache with zero host sync between tokens.
+      </p>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-val accent">321.6k ch/s</div>
+          <div class="stat-label">exp_15 · 45,164 tok/s · 73.8× AR</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val cache">0.7718 BPB</div>
+          <div class="stat-label">exp_13 · 248.7k ch/s · 57.1× AR</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">0.841 MB</div>
+          <div class="stat-label">exp_15 · 0.8388 BPB · 2.23 MB peak RAM</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">304.3 KiB</div>
+          <div class="stat-label">Apple M4 (16 GB) · Swift + Metal</div>
+        </div>
+      </div>
+    </header>
+
+    <section>
+      <div class="panel">
+        <div class="toolbar">
+          <div>
+            <h2>Empirical trajectory: exp_00 to exp_15</h2>
+            <p class="meta-line" style="margin:0">Select any point to inspect measurements on Apple M4 (16 GB)</p>
+          </div>
+          <div class="btn-group" role="group" aria-label="Chart axes">
+            <button type="button" class="view-btn" data-view="pareto" aria-pressed="true">Quality vs speed</button>
+            <button type="button" class="view-btn" data-view="cliff" aria-pressed="false">Cache cliff (MB vs speed)</button>
+            <button type="button" class="view-btn" data-view="timeline" aria-pressed="false">Iteration 00 to 15</button>
+          </div>
+        </div>
+
+        <div class="chart-layout">
+          <div>
+            <div class="svg-wrap">
+              <svg id="exp-chart" viewBox="0 0 640 370" role="img" aria-label="Interactive scatter chart of experiments exp_00 through exp_15"></svg>
+            </div>
+            <div class="legend-row">
+              <span><span class="dot" style="background:var(--dram)"></span>DRAM (&gt;8.4 MB)</span>
+              <span><span class="dot" style="background:var(--cache)"></span>SLC multi-kernel</span>
+              <span><span class="dot" style="background:var(--accent)"></span>1-dispatch megakernel</span>
+              <span><span class="dot" style="background:var(--amber)"></span>Diagnostic (exp_02, exp_14)</span>
+            </div>
+          </div>
+
+          <div class="inspector" id="inspector" aria-live="polite">
+            <div>
+              <div class="inspector-id" id="ins-id">exp_15_submb_turbo_2l_m4</div>
+              <div class="inspector-title" id="ins-name">SubMB-2L-Turbo-V18 (0.84 MB, 20x8-SG)</div>
+              <table class="kv-table">
+                <tbody>
+                  <tr><td>Throughput (median)</td><td id="ins-cps">321,554.0 ch/s</td></tr>
+                  <tr><td>Tokens / sec</td><td id="ins-tps">45,163.7 tok/s</td></tr>
+                  <tr><td>Speedup vs exp_00</td><td id="ins-spd">73.80x</td></tr>
+                  <tr><td>Held-out Val BPB</td><td id="ins-bpb">0.8388</td></tr>
+                  <tr><td>Active weights</td><td id="ins-mb">0.841 MB (1.94M)</td></tr>
+                  <tr><td>Weight traffic</td><td id="ins-bw">0.130 MB/char</td></tr>
+                  <tr><td>Effective DRAM BW</td><td id="ins-gb">37.26 GB/s</td></tr>
+                  <tr><td>Peak Metal memory</td><td id="ins-ram">2.23 MB</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <p class="meta-line" style="margin-bottom:4px">Greedy T=0 sample ("...rabbit named Lily found a shiny blue")</p>
+              <div class="sample-box" id="ins-sample"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="race-strip">
+          <div class="toolbar" style="margin-bottom:6px">
+            <div>
+              <h3>Replay estimated from Apple M4 (16 GB) throughput · 20 stories (6,400 UTF-8 chars)</h3>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="primary" id="btn-race-real">Replay 1.0x real time</button>
+              <button type="button" id="btn-race-slow">Replay 10x slow-mo</button>
+            </div>
+          </div>
+          <div class="race-lanes">
+            <div class="race-row">
+              <span><code>exp_00</code> 54.02 MB FP16</span>
+              <div class="track"><div class="fill" id="bar-00" style="background:var(--dram)"></div></div>
+              <span class="mono-num" id="lbl-00">1,468.8 ms (1.0x)</span>
+            </div>
+            <div class="race-row">
+              <span><code>exp_13</code> 1.65 MB (0.7718 BPB)</span>
+              <div class="track"><div class="fill" id="bar-13" style="background:var(--cache)"></div></div>
+              <span class="mono-num" id="lbl-13">25.7 ms (57.1x)</span>
+            </div>
+            <div class="race-row">
+              <span><code>exp_15</code> 0.84 MB Sub-MB</span>
+              <div class="track"><div class="fill" id="bar-15" style="background:var(--accent)"></div></div>
+              <span class="mono-num" id="lbl-15">19.9 ms (73.8x)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="two-col">
+      <div class="panel">
+        <h2>Apple M4 (16 GB) cache and DRAM</h2>
+        <p style="color:var(--muted);font-size:14.5px">
+          <code>exp_00</code> streams <code>15.024 MB/char</code> at 77.1% of M4's <code>84.0 GB/s</code> DRAM ceiling. Ternary 1.58-bit layers + 4-bit SuperBPE-16k drop <code>exp_15</code> to <code>0.130 MB/char</code> inside L2.
+        </p>
+        <svg viewBox="0 0 460 230" role="img" aria-label="Apple M4 memory hierarchy: 0.841 MB exp_15 and 1.654 MB exp_13 fit inside 16 MB L2 and 8.4 MB SLC, while 54.02 MB exp_00 spills to 64.03 GB/s DRAM"><g aria-hidden="true">
+          <rect x="10" y="10" width="440" height="52" rx="6" fill="#ece8df" stroke="#b8b1a1"/>
+          <text x="22" y="31" font-size="12.5" font-weight="600" fill="#171614">10 GPU Cores · Threadgroup SRAM (&lt;8.6 KB/TG)</text>
+          <text x="22" y="49" font-size="11.5" font-family="monospace" fill="#59554d">Per-Head SubLN(64) + Per-Tile SubLN(128) · 0 global ff[]</text>
+
+          <rect x="10" y="76" width="440" height="74" rx="6" fill="#e0efec" stroke="#16695d"/>
+          <text x="22" y="97" font-size="12.5" font-weight="600" fill="#16695d">GPU L2 (16 MB) &amp; SLC (8.4 MB) · 400-800+ GB/s</text>
+          <rect x="22" y="108" width="23" height="12" rx="2" fill="#c2441e"/>
+          <text x="52" y="118" font-size="11.5" font-family="monospace" fill="#171614">exp_15: 0.841 MB (5.3% L2)</text>
+          <rect x="22" y="126" width="45" height="12" rx="2" fill="#16695d"/>
+          <text x="74" y="136" font-size="11.5" font-family="monospace" fill="#171614">exp_13: 1.654 MB (10.3% L2, 0.7718 BPB)</text>
+
+          <line x1="10" y1="162" x2="450" y2="162" stroke="#c2441e" stroke-width="1.5" stroke-dasharray="5 4"/>
+          <text x="22" y="159" font-size="10.5" font-family="monospace" fill="#c2441e">8.4 MB SLC CLIFF · 84.0 GB/s DRAM WALL</text>
+
+          <rect x="10" y="170" width="440" height="52" rx="6" fill="#ece8df" stroke="#6e695f"/>
+          <text x="22" y="190" font-size="12.5" font-weight="600" fill="#171614">Unified DRAM · 64.03 GB/s (4,357 ch/s)</text>
+          <rect x="22" y="199" width="416" height="12" rx="2" fill="#6e695f"/>
+          <text x="28" y="209" font-size="10.5" font-family="monospace" fill="#fcfbf8">exp_00 FP16: 54.02 MB (6.4x over SLC)</text>
+        </g></svg>
+      </div>
+
+      <div class="panel">
+        <h2>One persistent Metal dispatch on Apple M4 (16 GB)</h2>
+        <p style="color:var(--muted);font-size:14.5px">
+          Host <code>mx.eval()</code> round-trips cost <code>500-650 us</code>. Fusing prefill, 2 layers, 16k argmax, and EOT stop into 1 launch across <code>20</code> TGs (<code>2 TGs/core</code>, <code>160</code> simdgroups) reaches <code>22.1 us/tok</code>.
+        </p>
+        <svg viewBox="0 0 460 230" role="img" aria-label="Single-dispatch persistent 20-threadgroup Metal megakernel: 4 FlashGQA heads and 16 FlashFFN tiles synced by 1.26 microsecond separate-cache-line barriers"><g aria-hidden="true">
+          <rect x="10" y="10" width="440" height="212" rx="6" fill="#f5f3ee" stroke="#b8b1a1"/>
+          <text x="22" y="30" font-size="12" font-weight="600" fill="#c2441e">1 mx.fast.metal_kernel launch / story (20 TGs x 8 SGs)</text>
+
+          <rect x="22" y="40" width="198" height="72" rx="5" fill="#fcfbf8" stroke="#16695d"/>
+          <text x="32" y="58" font-size="12" font-weight="600" fill="#16695d">TGs 0..3 · 4 FlashGQA</text>
+          <text x="32" y="75" font-size="11" font-family="monospace" fill="#59554d">1-wave QKV + RoPE + KV</text>
+          <text x="32" y="90" font-size="11" font-family="monospace" fill="#59554d">8-way FlashGQA + SubLN</text>
+          <text x="32" y="105" font-size="11" font-family="monospace" fill="#59554d">Split-K O_proj + residual</text>
+
+          <rect x="236" y="40" width="202" height="72" rx="5" fill="#fcfbf8" stroke="#c2441e"/>
+          <text x="246" y="58" font-size="12" font-weight="600" fill="#c2441e">TGs 4..19 · 16 FlashFFN</text>
+          <text x="246" y="75" font-size="11" font-family="monospace" fill="#59554d">Parallel Gate || Up (2048)</text>
+          <text x="246" y="90" font-size="11" font-family="monospace" fill="#59554d">SRAM SubLN(128)</text>
+          <text x="246" y="105" font-size="11" font-family="monospace" fill="#59554d">Split-K Down_proj</text>
+
+          <rect x="22" y="122" width="416" height="34" rx="5" fill="#ece8df" stroke="#b8b1a1"/>
+          <text x="32" y="138" font-size="11.5" font-weight="600" fill="#171614">1.26 us Separate-CL Barrier (seq_cst device fences)</text>
+          <text x="32" y="151" font-size="10.5" font-family="monospace" fill="#59554d">bar_cnt +0B · bar_gen +128B · 50/50 deterministic</text>
+
+          <rect x="22" y="166" width="416" height="44" rx="5" fill="#fcfbf8" stroke="#171614"/>
+          <text x="32" y="184" font-size="11.5" font-weight="600" fill="#171614">All 20 TGs · 128B Coalesced 4b LM16384 (7.71 us) + Argmax</text>
+          <text x="32" y="200" font-size="10.5" font-family="monospace" fill="#59554d">TG 0 emits token -&gt; EOT check -&gt; next step on GPU</text>
+        </g></svg>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Swift + Metal generation and Python startup</h2>
+      <p style="color:var(--muted);font-size:14.5px;max-width:820px">
+        Measured on Apple M4 (16 GB). Python startup is the median of 15 new processes. Swift uses the warmed 4K model.
+      </p>
+      <div class="bar-list">
+        <div class="bar-item">
+          <div class="bar-head">
+            <span><code>python3 -c "pass"</code> (new process through exit)</span>
+            <span class="mono-num">14.05 ms</span>
+          </div>
+          <div class="track"><div class="fill" style="background:var(--dram);transform:scaleX(1)"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="bar-head">
+            <span><code>.persistent</code> · 32 generated tokens (one dispatch)</span>
+            <span class="mono-num">1.69 ms wall (1.34 ms GPU)</span>
+          </div>
+          <div class="track"><div class="fill" style="background:var(--accent);transform:scaleX(0.1203)"></div></div>
+        </div>
+      </div>
+      <p class="meta-line">8.3× faster than Python startup · 18,913 tok/s · 0.07–0.18 ms zero-copy model mapping</p>
+
+      <p style="color:var(--muted);font-size:14.5px">
+        Chunked ICB wall time for 32 tokens: <code>3.19 ms</code> at 4K and <code>3.74 ms</code> at 16K. The 16K persistent run took <code>2.18 ms</code> wall and <code>1.78 ms</code> GPU. Both vocabularies peaked at <code>51.80 MB</code> process footprint. Swift passed <code>10/10</code> tests with <code>267/267</code> exact Python-to-Metal token checks.
+      </p>
+      <div style="margin-top:18px">
+        <p class="meta-line" style="margin-bottom:6px">4K disk budget: 1.05 MiB for the engine, shader, and model file</p>
+        <div class="split-bar">
+          <div class="split-seg" style="width:20.7%;background:var(--ink);color:var(--surface)">Swift 221.8 KiB</div>
+          <div class="split-seg" style="width:7.7%;background:var(--accent);color:var(--surface)" title="Metal 82.5 KiB">Metal</div>
+          <div class="split-seg" style="width:71.6%;background:var(--well);color:var(--ink)">4K .mkbin 768.0 KiB (16K = 1,680.0 KiB)</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Live MLX measurements on Apple M4 (16 GB)</h2>
+      <ul>
+        <li>Standalone demo: <code>1.65 ms</code> (<code>29,169 tok/s</code>, <code>34.3 µs/tok</code>) vs <code>33.38 ms</code> unfused (<code>1,438 tok/s</code>), <code>20.29×</code> faster. <code>48/48</code> exact tokens and <code>20/20</code> deterministic runs.</li>
+        <li>100 rollouts: <code>60.12 ms</code> (<code>0.601 ms/rollout</code>) with the <code>0.84 MB</code> exp_15 layout vs <code>8,455 ms</code> (<code>84.6 ms/rollout</code>) with <code>54.02 MB</code> FP16, <code>140.6×</code> faster. FP16 reached <code>1/100</code> by <code>100 ms</code>.</li>
+        <li>BitNet-2B with <code>mlx-lm</code>: <code>4.73×</code> prefill (<code>127 → 603 tok/s</code>), <code>1.42×</code> decode (<code>58 → 82.4 tok/s</code>), and <code>2.29×–4.23×</code> for zero-repack batched projections.</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>512-token vocab flip: 1.310 MiB, 6-layer MonoKernel-MIDI</h2>
+      <p style="color:var(--muted);font-size:14.5px;max-width:840px">
+        Cutting <code>V = 16,384 -&gt; 512</code> REMI tokens shrinks the 4-bit head 32x to <code>135,168 B</code>, putting <code>90.2%</code> of <code>1.310 MiB</code> (<code>1.591 MiB</code> 2-bit SIMD) into 6 layers (<code>6.17M</code> params). On Colab NVIDIA L4, the reloaded quantized checkpoint beats <code>11.771 MiB</code> FP16 on Groove drums (<code>PPL 2.346 vs 2.394</code>) and MAESTRO v3 piano (<code>PPL 5.192 vs 5.503</code>).
+      </p>
+
+      <div class="two-col" style="margin-top:12px">
+        <div>
+          <p class="meta-line" style="margin-bottom:4px">English V = 16,384 at d = 256 (5.306 MiB)</p>
+          <div class="split-bar">
+            <div class="split-seg" style="width:22.3%;background:var(--cache);color:var(--surface)">22.3% Body</div>
+            <div class="split-seg" style="width:77.7%;background:var(--dram);color:var(--surface)">77.7% Vocab (4.13 MiB)</div>
+          </div>
+        </div>
+        <div>
+          <p class="meta-line" style="margin-bottom:4px">MIDI V = 512 at d = 256 (1.310 MiB, 8.98x smaller)</p>
+          <div class="split-bar">
+            <div class="split-seg" style="width:90.2%;background:var(--cache);color:var(--surface)">90.2% 6-Layer Body (1.18 MiB)</div>
+            <div class="split-seg" style="width:9.8%;background:var(--accent);color:var(--surface)">9.8%</div>
+          </div>
+        </div>
+      </div>
+
+      <p class="meta-line" style="margin:18px 0 4px">
+        2-bar seed -&gt; 8 generated bars from <code>monokernel_midi_158bit.mkmd</code> (T=0.85, top_p=0.92, 16 kHz WAV)
+      </p>
+      <div class="audio-grid" id="audio-grid"></div>
+    </section>
+
+    <footer>
+      <span>Verified from <code>mlx-breakthrough/results.jsonl</code>, <code>monokernel-swift/TLDR.md</code>, and <code>monokernel-midi/TLDR.md</code>.</span>
+      <span><a href="../README.md">MonoKernel</a> · <a href="EXPLAINER.md">Benchmark methods</a></span>
+    </footer>
+  </div>
+
+  <script>
+    const EXPS = [
+      { id: "exp_00", full: "exp_00_baseline_ar", name: "Baseline FP16 AR (8L, d=512, d_ff=1344)", params: "27.01M", mb: 54.019, bpb: 0.84503, cps: 4357.2, tps: 1198.2, spd: 1.000, mbc: 15.024, gb: 64.03, ram: 63.76, group: "dram", sample: "ball. She loved to play with the ball and the ball. One day, Lily saw a big, red ball. She wanted to play with it, but she was too small to reach it.\nLily asked her friend, Tom, to help her. Tom said, \"Let's play with the ball together!\" They played with the ball and had lots of fun. They ran, jumped, and laughed.\nAs" },
+      { id: "exp_01", full: "exp_01_bitspec_m4", name: "BitSpec-M4 (8L 1.58b + V5 2b Metal + Eagle K=5)", params: "28.08M", mb: 8.131, bpb: 0.81080, cps: 8349.0, tps: 2191.6, spd: 1.916, mbc: 0.600, gb: 4.72, ram: 13.24, group: "slc", sample: "ball. She loved to play with it all day long. One day, she found a big, red ball in the park. She was very happy and wanted to play with it.\nLily went to the park and saw a big, red ball. She wanted to play with it. But the ball was too high for her. Lily tried to reach the ball, but it was too high. She tried to reac" },
+      { id: "exp_02", full: "exp_02_bitdeltadiff_m4", name: "BitDeltaDiff-M4 (V6 SG16 + DeltaNet + B=16 Diffusion)", params: "27.16M", mb: 7.769, bpb: 1.19781, cps: 1651.2, tps: 587.3, spd: 0.379, mbc: 2.694, gb: 4.77, ram: 19.32, group: "diag", sample: "ball. She loved to play with her friends. One day, she saw a big tree in the sky. She wanted to help it.\nOne day, she saw a big tree. The cat was very sad. She wanted to help her friend, the bird. The cat said, \"I am my friend! I am a cat. I am a cat. I am a cat. I am a cat. I am a cat. I am a cat. I am a cat. I am a" },
+      { id: "exp_03", full: "exp_03_superbit_m4", name: "SuperBit-M4 (4L Wide GQA 1.58b + SuperBPE-8192)", params: "22.95M", mb: 7.450, bpb: 0.80090, cps: 21962.2, tps: 3213.1, spd: 5.040, mbc: 1.085, gb: 24.25, ram: 10.48, group: "slc", sample: "carrot.\nLily was very happy. She said, \"Thank you, Mr. Have! Do you want to share my carrot with me?\" Lily smiled and said, \"Yes, please!\"\nThey played with the carrot all day. They rolled and rolled it back and forth. They had so much fun.\nAt the end of the day, Lily and her friends said goodbye. They knew that sharin" },
+      { id: "exp_04", full: "exp_04_superbit_v7_m4", name: "SuperBit-V8 (3L GQA + 19k/tok V8 Metal + SuperBPE-16k)", params: "18.62M", mb: 6.279, bpb: 0.79443, cps: 40837.6, tps: 4977.1, spd: 9.372, mbc: 0.844, gb: 32.54, ram: 10.83, group: "slc", sample: "bow on her head. It was pink and had a bow on it.\nLily wanted to show her friends the bow to her friend, Tim. They all took turns wearing the bow and ring it around the yard. They clapped and laughed as they played.\nBut then, something unexpected happened. A big wind came and took the bow away. Lily was very sad becau" },
+      { id: "exp_05", full: "exp_05_superbit_2l_m4", name: "SuperBit-2L-V8 (2L Wide GQA + 14k/tok + PipeD2)", params: "16.00M", mb: 5.609, bpb: 0.77915, cps: 54205.1, tps: 6436.9, spd: 12.440, mbc: 0.741, gb: 38.02, ram: 9.76, group: "slc", sample: "stone. She did not know what it was, so she picked it up and put it in her pocket.\nLily showed the stone to her mom. Her mom smiled and said, \"You can have it, Lily. It's so pretty.\"\nLily was so happy that she could keep the stone with her. They both played with the stone all day and had lots of fun. And Lily knew she" },
+      { id: "exp_06", full: "exp_06_convbit_1l_m4", name: "ConvBit-1L-V9 (Fused Conv4 + 1L GQA, 9k/tok)", params: "12.98M", mb: 4.844, bpb: 0.77618, cps: 57418.8, tps: 8539.1, spd: 13.178, mbc: 0.739, gb: 44.21, ram: 9.80, group: "slc", sample: "stone. Lily wanted to show Lily the blue stone, so she picked it up and put it in her pocket.\nLily took the blue stone home and showed it to Lily. \"Look, Lily, I found a blue stone!\" she said, holding it in her hand.\n\"That's pretty, Lily, that's so pretty, Lily. It's so pretty!\" Lily said, holding her blue stone.\n\"Tha" },
+      { id: "exp_07", full: "exp_07_parconvbit_2l_v10_m4", name: "ParConvBit-2L-V10 (3k/layer Parallel Attn+FFN, d=256)", params: "6.95M", mb: 2.550, bpb: 0.78033, cps: 80064.2, tps: 9474.2, spd: 18.375, mbc: 0.379, gb: 25.67, ram: 5.65, group: "slc", sample: "stone. Lily thought it was pretty, so she picked it up and put it in her pocket.\nLily picked up the stone and picked it up with her beak. She put the stone in her pocket and ran to her mom. Her mom hugged her and said, \"You're welcome, Lily. I'm glad you found it and put it in her pocket.\"\nLily felt happy that she cou" },
+      { id: "exp_08", full: "exp_08_parconvbit_1l_v11_m4", name: "ParConvBit-1L-V12 (5 pure Metal kernels, 0 MLX ops)", params: "5.97M", mb: 2.295, bpb: 0.80015, cps: 108053.3, tps: 14236.5, spd: 24.799, mbc: 0.341, gb: 36.33, ram: 2.92, group: "slc", sample: "stone. Lily wanted to show the stone to her friend, Tom. \"Look what I found!\" Tom looked at the stone and said, \"Wow, Lily! That's a big stone!\"\nLily looked at the stone and said, \"Wow! That stone is so nice! Can I keep it?\" Lily said, \"Yes, but be careful!\"\nLily looked at the stone and said, \"Wow! That stone is so ni" },
+      { id: "exp_09", full: "exp_09_trikernel_kd_m4", name: "TriKernel-1L-V14-KD (3 pure Metal kernels + 4b LM16k)", params: "3.38M", mb: 1.522, bpb: 0.79662, cps: 140665.3, tps: 17802.1, spd: 32.283, mbc: 0.258, gb: 36.48, ram: 3.30, group: "slc", sample: "stone. Lily wanted to show her friends the stone to her friend, Tom.\nLily wanted to show her friends the stone to her friend, Tom. \"Look at my pretty stone!\" she said. Her friends were so happy! They played with the stone all day long. They had lots of fun." },
+      { id: "exp_10", full: "exp_10_monokernel_m4", name: "MonoKernel-1L-V14b (1 persistent Metal launch/story)", params: "2.99M", mb: 1.418, bpb: 0.79325, cps: 244134.0, tps: 33944.0, spd: 56.030, mbc: 0.193, gb: 48.94, ram: 3.22, group: "mono", sample: "stone. She picked it up and said, \"Look, Lily! I found a stone!\" Lily looked at the stone and said, \"Wow, that's my stone!\" Lily smiled and said, \"Wow, Lily! That's a nice stone!\"\nLily smiled and said, \"Wow, Lily! That's a nice stone!\" Lily smiled and said, \"Wow, Lily! That's a nice stone!\" Lily smiled and said, \"Wow," },
+      { id: "exp_11", full: "exp_11_monokernel_2l_m4", name: "MonoKernel-2L-V15 (2L persistent megakernel, best BPB)", params: "3.48M", mb: 1.549, bpb: 0.77100, cps: 197340.5, tps: 27682.0, spd: 45.291, mbc: 0.218, gb: 42.99, ram: 3.84, group: "mono", sample: "stone. Lily wanted to show her pretty stone to her friend, Tim.\nLily wanted to show her pretty stone to her friend, Tim. \"Look at my pretty stone!\" said Tim. \"I found it first!\" Tim looked at the stone and smiled. \"Wow, that's a stone!\" Tim said, showing Lily the stone.\nLily and Tim played with the stone all day. They" },
+      { id: "exp_12", full: "exp_12_submb_monokernel_m4", name: "Hourglass-2L-V16 (d_res=64, d_ff=4096, 1.06 MB, 20x8-SG)", params: "2.73M", mb: 1.062, bpb: 0.82999, cps: 288602.4, tps: 43064.0, spd: 66.236, mbc: 0.155, gb: 44.30, ram: 2.66, group: "mono", sample: "pebble.\nLily picked up the pebble and put it in her pocket. She picked it up and said, \"This is pretty!\"\nLily picked up the pebble and put it in her pocket. She picked it up with her finger and picked it up. She picked it up with her finger and picked it up. She picked it up with her finger.\nLily picked up the pebble" },
+      { id: "exp_13", full: "exp_13_monokernel_2l_turbo_m4", name: "MonoKernel-2L-Turbo-V17 (d_res=128, 20x8-SG, Pareto King)", params: "3.87M", mb: 1.654, bpb: 0.77178, cps: 248712.7, tps: 30311.9, spd: 57.081, mbc: 0.214, gb: 50.74, ram: 3.95, group: "mono", sample: "stone. She picked it up and showed it to Lily. \"Look, Lily! I found a stone!\" she said.\nLily looked at the stone and said, \"Wow, Lily! That's a stone! Let's play with it together.\"\nLily and Tim played with the stone all day. They rolled it back and forth, making the stone sounds like a bird. Lily and Tim were very hap" },
+      { id: "exp_14", full: "exp_14_monospec_2l_m4", name: "MonoSpec-2L-V18 (1-dispatch B=4 tree on exp_13, 12/12 exact)", params: "4.20M", mb: 1.970, bpb: 0.77178, cps: 138861.3, tps: 16923.7, spd: 31.869, mbc: 0.165, gb: 20.41, ram: 6.23, group: "diag", sample: "stone. She picked it up and showed it to Lily. \"Look, Lily! I found a stone!\" she said.\nLily looked at the stone and said, \"Wow, Lily! That's a stone! Let's play with it together.\"\nLily and Tim played with the stone all day. They rolled it back and forth, making the stone sounds like a bird. Lily and Tim were very hap" },
+      { id: "exp_15", full: "exp_15_submb_turbo_2l_m4", name: "SubMB-2L-Turbo-V18 (0.841 MB sub-MB 20x8-SG Speed King)", params: "1.94M", mb: 0.841, bpb: 0.83883, cps: 321554.0, tps: 45163.7, spd: 73.798, mbc: 0.130, gb: 37.26, ram: 2.23, group: "mono", sample: "rock. She wanted to play with it too. Lily picked up the rock and started to pull it around the rock. She pushed the rock back and forth, up and down, and something unexpected happened. The rock fell down and broke into pieces." }
+    ];
+
+    const MIDI_TRACKS = [
+      { num: "01", title: "Funky syncopated drums", bpm: "108 BPM", len: "23.08 s", notes: 138, metric: "Groove sim 0.92 · backbeat 1.00", stem: "01_groove_funk_108bpm" },
+      { num: "02", title: "Jazz ride & pocket drums", bpm: "128 BPM", len: "19.75 s", notes: 114, metric: "Groove sim 0.86 · unique bars 1.00", stem: "02_groove_jazz_swing" },
+      { num: "03", title: "Hip-hop / soul backbeat", bpm: "93 BPM", len: "26.65 s", notes: 138, metric: "Groove sim 0.91 · backbeat 1.00", stem: "03_groove_hiphop_pocket" },
+      { num: "04", title: "Lyrical minor piano arpeggio", bpm: "103 BPM", len: "25.61 s", notes: 160, metric: "In-scale 99.4% · chord 95.8% · poly 3.71", stem: "04_piano_lyrical" },
+      { num: "05", title: "Expressive piano arpeggio", bpm: "113 BPM", len: "23.70 s", notes: 114, metric: "In-scale 100.0% · chord 94.7% · poly 4.11", stem: "05_piano_expressive" },
+      { num: "06", title: "Polyphonic C / Am / F / G7 piano", bpm: "118 BPM", len: "21.15 s", notes: 264, metric: "In-scale 95.9% · chord 85.6% · poly 4.93", stem: "06_piano_chord_progression" }
+    ];
+
+    const COLORS = { dram: "#6e695f", slc: "#16695d", mono: "#c2441e", diag: "#9c6514" };
+    let currentView = "pareto";
+    let selectedIdx = 15;
+
+    function selectExp(idx) {
+      selectedIdx = idx;
+      const e = EXPS[idx];
+      document.getElementById("ins-id").textContent = e.full;
+      document.getElementById("ins-name").textContent = e.name;
+      document.getElementById("ins-cps").textContent = e.cps.toLocaleString("en-US", { minimumFractionDigits: 1 }) + " ch/s";
+      document.getElementById("ins-tps").textContent = e.tps.toLocaleString("en-US", { minimumFractionDigits: 1 }) + " tok/s";
+      document.getElementById("ins-spd").textContent = e.spd.toFixed(2) + "x";
+      document.getElementById("ins-bpb").textContent = e.bpb.toFixed(4);
+      document.getElementById("ins-mb").textContent = e.mb.toFixed(3) + " MB (" + e.params + ")";
+      document.getElementById("ins-bw").textContent = e.mbc.toFixed(3) + " MB/char";
+      document.getElementById("ins-gb").textContent = e.gb.toFixed(2) + " GB/s";
+      document.getElementById("ins-ram").textContent = e.ram.toFixed(2) + " MB";
+      document.getElementById("ins-sample").textContent = e.sample;
+      drawChart();
+    }
+
+    function svgEl(tag, attrs) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      return el;
+    }
+
+    function drawChart() {
+      const svg = document.getElementById("exp-chart");
+      svg.innerHTML = "";
+      const W = 640, H = 370, padL = 62, padR = 24, padT = 24, padB = 44;
+      const pw = W - padL - padR, ph = H - padT - padB;
+
+      const yOf = (cps) => padT + ph - (cps / 345000) * ph;
+      let xOf, xTicks, xLabel;
+
+      if (currentView === "pareto") {
+        // Clamp exp_02 (1.1978 BPB) onto right clamp margin so 0.76..0.86 BPB fills the plot cleanly
+        xOf = (e) => {
+          const b = Math.min(0.885, Math.max(0.765, e.bpb));
+          return padL + ((0.885 - b) / (0.885 - 0.765)) * pw;
+        };
+        xTicks = [
+          { v: 0.88, lbl: ">=0.88" },
+          { v: 0.84503, lbl: "0.8450 (FP16)" },
+          { v: 0.81, lbl: "0.8100" },
+          { v: 0.79, lbl: "0.7900" },
+          { v: 0.771, lbl: "0.7710 (Best)" }
+        ];
+        xLabel = "Held-out Val BPB (bits/byte, right is lower loss / higher quality)";
+      } else if (currentView === "cliff") {
+        const lmin = Math.log10(0.7), lmax = Math.log10(65);
+        xOf = (e) => padL + ((lmax - Math.log10(e.mb)) / (lmax - lmin)) * pw;
+        xTicks = [
+          { mb: 54.02, lbl: "54 MB" },
+          { mb: 16.0, lbl: "16 MB L2" },
+          { mb: 8.4, lbl: "8.4 MB SLC" },
+          { mb: 2.5, lbl: "2.5 MB" },
+          { mb: 0.841, lbl: "0.84 MB" }
+        ];
+        xLabel = "Active packed weights (log scale, right is smaller footprint)";
+      } else {
+        xOf = (e, i) => padL + (i / 15) * pw;
+        xTicks = [0, 3, 6, 9, 11, 13, 15].map((i) => ({ idx: i, lbl: EXPS[i].id }));
+        xLabel = "Experiment sequence on Apple M4 (16 GB) (exp_00 to exp_15)";
+      }
+
+      // Horizontal throughput gridlines
+      [0, 80000, 160000, 240000, 320000].forEach((yv) => {
+        const y = yOf(yv);
+        svg.appendChild(svgEl("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "#ded9cd", "stroke-width": 1 }));
+        const t = svgEl("text", { x: padL - 8, y: y + 4, "text-anchor": "end", "font-size": "11", "font-family": "monospace", fill: "#59554d" });
+        t.textContent = yv === 0 ? "0" : (yv / 1000) + "k";
+        svg.appendChild(t);
+      });
+
+      // X ticks + reference cliff lines
+      xTicks.forEach((tk) => {
+        let x;
+        if (currentView === "pareto") x = padL + ((0.885 - tk.v) / (0.885 - 0.765)) * pw;
+        else if (currentView === "cliff") x = padL + ((Math.log10(65) - Math.log10(tk.mb)) / (Math.log10(65) - Math.log10(0.7))) * pw;
+        else x = padL + (tk.idx / 15) * pw;
+
+        const isRef = (currentView === "pareto" && Math.abs(tk.v - 0.84503) < 0.001) || (currentView === "cliff" && tk.mb === 8.4);
+        svg.appendChild(svgEl("line", {
+          x1: x, y1: padT, x2: x, y2: H - padB,
+          stroke: isRef ? "#c2441e" : "#e5e1d7",
+          "stroke-width": isRef ? 1.4 : 1,
+          "stroke-dasharray": isRef ? "4 3" : "none"
+        }));
+        const t = svgEl("text", { x: x, y: H - padB + 16, "text-anchor": "middle", "font-size": "10.5", "font-family": "monospace", fill: isRef ? "#c2441e" : "#59554d" });
+        t.textContent = tk.lbl;
+        svg.appendChild(t);
+      });
+
+      // Connect trajectory or Pareto frontier
+      if (currentView === "timeline") {
+        const pts = EXPS.map((e, i) => `${xOf(e, i).toFixed(1)},${yOf(e.cps).toFixed(1)}`).join(" ");
+        svg.appendChild(svgEl("polyline", { points: pts, fill: "none", stroke: "#b8b1a1", "stroke-width": 1.5 }));
+      } else if (currentView === "pareto") {
+        const paretoIdx = [11, 13, 12, 15];
+        const pts = paretoIdx.map((i) => `${xOf(EXPS[i], i).toFixed(1)},${yOf(EXPS[i].cps).toFixed(1)}`).join(" ");
+        svg.appendChild(svgEl("polyline", { points: pts, fill: "none", stroke: "#c2441e", "stroke-width": 1.6, "stroke-dasharray": "4 3" }));
+      }
+
+      // Axis labels
+      const xl = svgEl("text", { x: padL + pw / 2, y: H - 8, "text-anchor": "middle", "font-size": "11.5", fill: "#59554d" });
+      xl.textContent = xLabel;
+      svg.appendChild(xl);
+
+      const yl = svgEl("text", { x: 15, y: padT + ph / 2, "text-anchor": "middle", "font-size": "11.5", fill: "#59554d", transform: `rotate(-90 15 ${padT + ph / 2})` });
+      yl.textContent = "Throughput (chars/sec)";
+      svg.appendChild(yl);
+
+      // Data nodes
+      const callouts = new Set(["exp_00", "exp_05", "exp_09", "exp_10", "exp_11", "exp_12", "exp_13", "exp_14", "exp_15"]);
+      EXPS.forEach((e, i) => {
+        const cx = xOf(e, i), cy = yOf(e.cps);
+        const r = Math.max(5.5, Math.min(15, 4.5 + Math.log2(e.mb + 1) * 1.9));
+        const isSel = i === selectedIdx;
+
+        if (isSel) {
+          svg.appendChild(svgEl("circle", { cx, cy, r: r + 4.5, fill: "none", stroke: "#171614", "stroke-width": 1.8 }));
+        }
+
+        const c = svgEl("circle", {
+          cx, cy, r,
+          fill: COLORS[e.group],
+          "fill-opacity": isSel ? "1" : "0.86",
+          stroke: "#fcfbf8",
+          "stroke-width": 1.4,
+          class: "exp-node",
+          tabindex: "0",
+          role: "button",
+          "aria-label": `${e.id}: ${e.cps} chars/sec, ${e.bpb} BPB, ${e.mb} MB`
+        });
+        c.addEventListener("click", () => selectExp(i));
+        c.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            selectExp(i);
+          }
+        });
+        svg.appendChild(c);
+
+        if (callouts.has(e.id) || isSel) {
+          const dy = (e.id === "exp_11" || e.id === "exp_09") ? r + 12 : -(r + 6);
+          const lbl = svgEl("text", {
+            x: Math.min(W - padR - 22, Math.max(padL + 18, cx)),
+            y: Math.max(padT + 10, cy + dy),
+            "text-anchor": "middle",
+            "font-size": "10.5",
+            "font-family": "monospace",
+            "font-weight": isSel ? "600" : "400",
+            fill: "#171614"
+          });
+          lbl.textContent = e.id.replace("exp_", "e");
+          svg.appendChild(lbl);
+        }
+      });
+    }
+
+    document.querySelectorAll(".view-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentView = btn.dataset.view;
+        document.querySelectorAll(".view-btn").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+        drawChart();
+      });
+    });
+
+    // Wall-clock 20-story replay animation (6,400 chars)
+    let raceRaf = null;
+    function runReplay(scale) {
+      if (raceRaf) cancelAnimationFrame(raceRaf);
+      const totalChars = 6400;
+      const dur00 = (totalChars / 4357.2) * 1000;
+      const dur13 = (totalChars / 248712.7) * 1000;
+      const dur15 = (totalChars / 321554.0) * 1000;
+      const b00 = document.getElementById("bar-00");
+      const b13 = document.getElementById("bar-13");
+      const b15 = document.getElementById("bar-15");
+      const l00 = document.getElementById("lbl-00");
+      const l13 = document.getElementById("lbl-13");
+      const l15 = document.getElementById("lbl-15");
+      const t0 = performance.now();
+
+      function tick(now) {
+        const simMs = (now - t0) / scale;
+        const f00 = Math.min(1, simMs / dur00);
+        const f13 = Math.min(1, simMs / dur13);
+        const f15 = Math.min(1, simMs / dur15);
+        b00.style.transform = `scaleX(${f00.toFixed(4)})`;
+        b13.style.transform = `scaleX(${f13.toFixed(4)})`;
+        b15.style.transform = `scaleX(${f15.toFixed(4)})`;
+        l00.textContent = f00 >= 1 ? "1,468.8 ms (1.0x)" : `${simMs.toFixed(1)} ms (${(f00 * 100).toFixed(0)}%)`;
+        l13.textContent = f13 >= 1 ? "DONE 25.7 ms (57.1x)" : `${simMs.toFixed(1)} ms`;
+        l15.textContent = f15 >= 1 ? "DONE 19.9 ms (73.8x)" : `${simMs.toFixed(1)} ms`;
+        if (f00 < 1) raceRaf = requestAnimationFrame(tick);
+      }
+      raceRaf = requestAnimationFrame(tick);
+    }
+
+    document.getElementById("btn-race-real").addEventListener("click", () => runReplay(1));
+    document.getElementById("btn-race-slow").addEventListener("click", () => runReplay(10));
+
+    // Populate 6 verified MonoKernel-MIDI audio cards
+    const audioGrid = document.getElementById("audio-grid");
+    MIDI_TRACKS.forEach((tr) => {
+      const sampleURL = `https://github.com/deeflect/tresillo/blob/master/samples/${tr.stem}`;
+      const card = document.createElement("div");
+      card.className = "audio-card";
+      card.innerHTML = `
+        <div>
+          <h3>${tr.num} · ${tr.title}</h3>
+          <div class="audio-meta">${tr.bpm} · ${tr.len} · ${tr.notes} notes<br>${tr.metric}</div>
+        </div>
+        <div>
+          <audio controls preload="none" aria-label="${tr.title} WAV demo">
+            <source src="../../tresillo/samples/${tr.stem}.wav" type="audio/wav">
+            <source src="../../monokernel-midi/samples/${tr.stem}.wav" type="audio/wav">
+          </audio>
+          <div class="audio-fallback">Clone <a href="https://github.com/deeflect/tresillo">Tresillo</a> beside this checkout as <code>tresillo</code> to play the samples locally.</div>
+          <div class="audio-links">
+            <a href="${sampleURL}.wav">WAV</a>
+            <a href="${sampleURL}.mid">MIDI (.mid)</a>
+          </div>
+        </div>
+      `;
+      const audioEl = card.querySelector("audio");
+      const fbEl = card.querySelector(".audio-fallback");
+      audioEl.lastElementChild.addEventListener("error", () => {
+        audioEl.style.display = "none";
+        fbEl.style.display = "block";
+      });
+      audioGrid.appendChild(card);
+    });
+
+    selectExp(15);
+  </script>
+</body>
+</html>

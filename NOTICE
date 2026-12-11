@@ -1,0 +1,17 @@
+MonoKernel-M4 Showcase
+Copyright 2026 MonoKernel-M4 Contributors
+
+This product includes software developed as part of the MonoKernel-M4 research
+and open-source showcase for single-dispatch persistent cooperative Metal
+megakernels on Apple Silicon via MLX (`mx.fast.metal_kernel`).
+
+Third-Party Attributions & Inspirations:
+- MLX & mlx-lm (MIT License, Copyright Apple Inc., https://github.com/ml-explore/mlx)
+- BitNet b1.58 (Ma et al., 2024; Microsoft Research, `microsoft/BitNet-b1.58-2B-4T`)
+- SuperBPE (Liu et al., 2025, Two-Stage Leading-Space Super-Word BPE)
+- T-MAC (Wei et al., 2024, Lookup-Table-Centric Low-Bit Matrix Multiplication)
+- Related GPU Megakernel Research Cited for Comparison:
+  - HazyResearch / Stanford Megakernels (CUDA persistent single-kernel LLM inference)
+  - Mirage Persistent Kernel / MPK (CMU, automatic persistent megakernel compilation)
+  - lithos-metal (Metal GPU megakernel exploration)
+  - Apple FoundationModels (on-device Apple Silicon inference framework)
